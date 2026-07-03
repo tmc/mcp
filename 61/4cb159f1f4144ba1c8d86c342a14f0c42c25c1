@@ -1,0 +1,8 @@
+commit: 395b921008a7ae685bb3c016431ac6c12f7ccc02
+date: 2025-10-12T16:54:10Z
+claude-code: /Users/tmc/.local/homebrew/bin/bash: line 1: claude-code: command not found
+unknown
+model: claude-sonnet-4-5-20250929
+tty: not a tty
+pid: 34297
+iterm_session: w1t2p3:BC117790-E4B8-4D52-B97C-58427E7F3B97

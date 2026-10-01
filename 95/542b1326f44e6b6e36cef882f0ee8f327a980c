@@ -1,0 +1,6 @@
+commit: 95542b1326f44e6b6e36cef882f0ee8f327a980c
+date: 2026-09-30T23:20:19-07:00
+rewritten-from: d7f07d16c42a8af6ae7866af4bdac9f4f525a5cf
+action: release clutter cleanup, accurate CLI docs and locked web generation
+agent: Codex; model: GPT-6; claude-code version: not applicable
+tty: unavailable; pid: 87472; ITERM_SESSION_ID: w8t11p4:BC1A83DD-2FC7-45F6-9AB8-B0EA91AB4A50

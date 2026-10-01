@@ -1,0 +1,10 @@
+commit: e47c4b462965a19d8e8c0eb62a0b1e89b1dd72fb
+date: 2026-10-01T06:37:25.594613+00:00
+rewritten from: fb9c193a0b4956c8524c41aeefe49f70376e144d
+change: remove local design documents from published history
+agent: codex-cli 0.159.3
+model: GPT-6
+claude-code: not used
+tty: no tty
+pid: 18800
+iTerm session: unavailable

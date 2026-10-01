@@ -1,0 +1,6 @@
+commit: 069f274894c7ee5c1222a946d833ed697578e319
+date: 2026-09-30T23:20:23-07:00
+rewritten-from: a008b75813f98a598c8cc9bfca95d24fa875bf85
+action: remove root scripts from published history and inline maintained gates
+agent: Codex; model: GPT-6; claude-code version: not applicable
+tty: unavailable; pid: 91408; ITERM_SESSION_ID: w8t11p4:BC1A83DD-2FC7-45F6-9AB8-B0EA91AB4A50

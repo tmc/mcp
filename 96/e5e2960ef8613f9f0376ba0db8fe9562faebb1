@@ -11,3 +11,6 @@ action: repair clean-runner CI tests, causal workflow recording, and shadow EOF 
 validation: build and vet maintained modules; root staticcheck; race suites for root, examples, mcp, mcp9p, mcptrace-to-otel; dependency, benchmark, passthrough, and aggregate checks
 root race environment: minimal PATH, GOMAXPROCS=2, GOFLAGS=-p=2; high-concurrency host runs hit subprocess startup timeouts
 commit helper: two failures due to missing Anthropic API key; used instructed manual fallback
+
+github-ci: https://github.com/tmc/mcp/actions/runs/37085928042
+result: success; all 9 jobs passed

@@ -3,7 +3,7 @@ module github.com/tmc/mcp/examples
 go 1.25.0
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.8.1-0.20261110114309-328036ea2090
 	github.com/tmc/mcp v0.0.0-00010101000000-000000000000
 )
 

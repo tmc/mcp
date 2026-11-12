@@ -238,7 +238,7 @@ func (w *recordingWriter) Write(p []byte) (int, error) {
 			}
 			line := append([]byte(nil), w.buf[:i]...)
 			w.buf = w.buf[i+1:]
-			if err := recordLine(w.trace, w.direction, line); err != nil {
+			if err := recordLine(w.trace, w.direction, line, nil); err != nil {
 				w.err = err
 				break
 			}
@@ -254,7 +254,7 @@ func (w *recordingWriter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if len(w.buf) > 0 {
-		if err := recordLine(w.trace, w.direction, w.buf); err != nil && w.err == nil {
+		if err := recordLine(w.trace, w.direction, w.buf, nil); err != nil && w.err == nil {
 			w.err = err
 		}
 		w.buf = nil
@@ -266,7 +266,7 @@ func (w *recordingWriter) Close() error {
 	return closeErr
 }
 
-func recordLine(trace *Writer, direction string, line []byte) error {
+func recordLine(trace *Writer, direction string, line []byte, metadata []string) error {
 	line = bytes.TrimSpace(line)
 	if bytes.HasPrefix(line, []byte("data:")) {
 		line = bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
@@ -274,7 +274,7 @@ func recordLine(trace *Writer, direction string, line []byte) error {
 	if len(line) == 0 || !json.Valid(line) {
 		return nil
 	}
-	return trace.Write(Record{Direction: direction, Message: line, Time: time.Now()})
+	return trace.Write(Record{Direction: direction, Message: line, Time: time.Now(), Metadata: metadata})
 }
 
 // NewWriter returns a writer for an MCP trace.

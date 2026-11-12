@@ -4,7 +4,7 @@ This repository provides tools built on [`github.com/modelcontextprotocol/go-sdk
 
 ## Packages
 
-- [`mcptrace`](./mcptrace) reads, writes, and records MCP traces at byte boundaries.
+- [`mcptrace`](./mcptrace) reads, writes, and records MCP traces, at byte boundaries or around any SDK transport.
 - [`mcpcatalog`](./mcpcatalog) captures tool catalogs and compares declared APIs.
 - [`mcpcorpus`](./mcpcorpus) extracts recorded tool arguments into Go fuzz seeds or JSON files.
 - [`mcpfixture`](./mcpfixture) converts an isolated recorded call into an editable regression fixture.

@@ -2,9 +2,11 @@ package mcptrace
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +41,11 @@ type observedCall struct {
 // String IDs compare by decoded value; numeric IDs compare by their JSON
 // spelling, without conversion to floating point.
 // Only send/recv (and matching send-SUFFIX/recv-SUFFIX) directions are paired.
+//
+// When a record carries HTTP headers (see [Record.Header]), a request whose
+// Mcp-Method or Mcp-Name header disagrees with its body gets a diagnostic.
+// Missing headers are not reported: only protocol versions from 2026-07-28
+// require them, and only over HTTP.
 type Conversation struct {
 	reader  *Reader
 	session string
@@ -142,6 +149,8 @@ func (c *Conversation) Next() (Event, error) {
 		if json.Unmarshal(method, &e.Method) != nil || e.Method == "" || hasResult || hasError {
 			return diagnostic("invalid request or notification shape")
 		}
+		// Set first, so that a pairing diagnostic below takes precedence.
+		e.Diagnostic = headerDiagnostic(r.Header(), e.Method, m["params"])
 		if hasID {
 			e.Kind = "request"
 			k := callKey{e.Session, r.Direction, identity}
@@ -211,6 +220,56 @@ func (c *Conversation) Next() (Event, error) {
 		}
 	}
 	return e, nil
+}
+
+// headerDiagnostic reports a disagreement between the Mcp-Method and Mcp-Name
+// headers recorded with a request or notification and its body, or "" if the
+// headers that are present agree.
+func headerDiagnostic(h http.Header, method string, params json.RawMessage) string {
+	if values, ok := h["Mcp-Method"]; ok {
+		if len(values) != 1 {
+			return "Mcp-Method header is repeated"
+		}
+		if values[0] != method {
+			return fmt.Sprintf("Mcp-Method header %q does not match method %q", values[0], method)
+		}
+	}
+	values, ok := h["Mcp-Name"]
+	if !ok {
+		return ""
+	}
+	var body struct {
+		Name string `json:"name"`
+		URI  string `json:"uri"`
+	}
+	_ = json.Unmarshal(params, &body)
+	var want string
+	switch method {
+	case "tools/call", "prompts/get":
+		want = body.Name
+	case "resources/read":
+		want = body.URI
+	default:
+		return ""
+	}
+	if len(values) != 1 {
+		return "Mcp-Name header is repeated"
+	}
+	name := values[0]
+	// A name that is not safe in a header is sent as =?base64?...?=.
+	if encoded, ok := strings.CutPrefix(name, "=?base64?"); ok {
+		if encoded, ok := strings.CutSuffix(encoded, "?="); ok {
+			decoded, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				return "Mcp-Name header has invalid Base64 encoding"
+			}
+			name = string(decoded)
+		}
+	}
+	if name != want {
+		return fmt.Sprintf("Mcp-Name header %q does not match %q in params", name, want)
+	}
+	return ""
 }
 
 func oppositeDirection(direction string) (string, bool) {

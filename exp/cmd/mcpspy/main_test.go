@@ -10,27 +10,7 @@ import (
 )
 
 func TestJSONScanner(t *testing.T) {
-	// Find existing mcpspy binary
-	mcpspyPath, err := exec.LookPath("./mcpspy")
-	if err != nil {
-		// Try to build it
-		buildCmd := exec.Command("go", "build")
-		if output, err := buildCmd.CombinedOutput(); err != nil {
-			t.Fatalf("Failed to build mcpspy: %v\n%s", err, output)
-		}
-
-		// Check again
-		mcpspyPath, err = exec.LookPath("./mcpspy")
-		if err != nil {
-			t.Fatalf("Unable to find mcpspy binary: %v", err)
-		}
-	}
-
-	// Get absolute path to the binary
-	mcpspyPath, err = filepath.Abs(mcpspyPath)
-	if err != nil {
-		t.Fatalf("Failed to get absolute path to mcpspy: %v", err)
-	}
+	mcpspyPath := mcpspyBin
 
 	// Main test file
 	testFile := "testdata/json_scanner_shell_test.sh"

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,9 +14,32 @@ import (
 	"time"
 )
 
+// mcpspyBin is the path of the mcpspy binary under test, built by TestMain.
+var mcpspyBin string
+
+// TestMain builds mcpspy once for all tests, so that no test deadline covers
+// a compile and every test runs the current source.
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "mcpspy-test-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	mcpspyBin = filepath.Join(dir, "mcpspy")
+	if out, err := exec.Command("go", "build", "-o", mcpspyBin, ".").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build mcpspy: %v\n%s", err, out)
+		return 1
+	}
+	return m.Run()
+}
+
 func TestOpenRequiresListen(t *testing.T) {
-	cmd := exec.Command("go", "run", ".", "-open")
-	cmd.Dir = "."
+	cmd := exec.Command(mcpspyBin, "-open")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatal("expected command to fail")
@@ -26,26 +50,13 @@ func TestOpenRequiresListen(t *testing.T) {
 }
 
 func TestListenKeepsRecording(t *testing.T) {
-	tmp, err := os.MkdirTemp("", "mcpspy-listen-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer removeAllWritable(t, tmp)
+	tmp := t.TempDir()
 	homeDir := filepath.Join(tmp, "home")
 	recording := filepath.Join(tmp, "out.mcp")
 	specPath := filepath.Join(homeDir, ".mcpspy", "specs", "cat.mcpspec")
-	goPath := filepath.Join(tmp, "gopath")
-	goModCache := filepath.Join(tmp, "gomodcache")
-	cmd := exec.Command("go", "run", ".", "-l", "-http", "127.0.0.1:0", "-f", recording, "--", "cat")
-	cmd.Dir = "."
+	cmd := exec.Command(mcpspyBin, "-l", "-http", "127.0.0.1:0", "-f", recording, "--", "cat")
 	cmd.Stdin = strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"message\":\"ping\"}}}\n")
-	cmd.Env = append(
-		os.Environ(),
-		"HOME="+homeDir,
-		"GOCACHE="+filepath.Join(tmp, "gocache"),
-		"GOPATH="+goPath,
-		"GOMODCACHE="+goModCache,
-	)
+	cmd.Env = append(os.Environ(), "HOME="+homeDir)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -76,39 +87,12 @@ func TestListenKeepsRecording(t *testing.T) {
 	}
 }
 
-func removeAllWritable(t *testing.T, root string) {
-	t.Helper()
-	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		if info.IsDir() {
-			_ = os.Chmod(path, 0755)
-			return nil
-		}
-		_ = os.Chmod(path, 0644)
-		return nil
-	})
-	if err := os.RemoveAll(root); err != nil {
-		t.Fatalf("remove temp dir %s: %v", root, err)
-	}
-}
-
 func TestSignalStartsUI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("signals differ on windows")
 	}
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "mcpspy")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = "."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build mcpspy: %v\n%s", err, out)
-	}
-
-	recording := filepath.Join(tmp, "out.mcp")
-	cmd := exec.Command(bin, "-f", recording, "--", "cat")
-	cmd.Dir = "."
+	recording := filepath.Join(t.TempDir(), "out.mcp")
+	cmd := exec.Command(mcpspyBin, "-f", recording, "--", "cat")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -146,17 +130,8 @@ func TestSignalStartsUI(t *testing.T) {
 // supervises. A client commonly holds its end of the stdin pipe open after the
 // server has exited; mcpspy must still terminate rather than linger forever.
 func TestExitsWhenServerExits(t *testing.T) {
-	// Build first so the deadline below measures mcpspy, not the compiler.
 	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "mcpspy")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = "."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build mcpspy: %v\n%s", err, out)
-	}
-
-	cmd := exec.Command(bin, "-f", filepath.Join(tmp, "out.mcp"), "--", "true")
-	cmd.Dir = "."
+	cmd := exec.Command(mcpspyBin, "-f", filepath.Join(tmp, "out.mcp"), "--", "true")
 	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(tmp, "home"))
 	// An stdin that never reaches EOF, standing in for a live client.
 	stdin, err := cmd.StdinPipe()

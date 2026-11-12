@@ -109,7 +109,6 @@ jobs:
             github.com/spf13/pflag \
             github.com/tmc/mcp \
             github.com/yosida95/uritemplate/v3 \
-            golang.org/x/crypto \
             golang.org/x/mod \
             golang.org/x/oauth2 \
             golang.org/x/sync \

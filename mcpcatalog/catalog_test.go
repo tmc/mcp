@@ -90,36 +90,49 @@ func TestReadWrite(t *testing.T) {
 		t.Fatal("accepted duplicate tools")
 	}
 }
+
+// TestCapture captures a catalog from a session negotiated by the initialize
+// handshake and from one negotiated by server/discover, which protocol
+// version 2026-07-28 uses instead.
 func TestCapture(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	server.AddTool(&mcp.Tool{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		t.Error("capture called tool")
-		return nil, nil
-	})
-	a, b := mcp.NewInMemoryTransports()
-	ss, err := server.Connect(ctx, a, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ss.Close()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-	s, err := Capture(ctx, cs, Context{Scope: "test", Principal: "local", Client: "default"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(s.Tools) != 1 || s.Tools[0].Name != "search" {
-		t.Fatalf("got %+v", s.Tools)
-	}
-	s.Initialize.ServerInfo.Name = "detached"
-	if cs.InitializeResult().ServerInfo.Name == "detached" {
-		t.Fatal("snapshot aliases session")
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		t.Run(version, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ServerOptions{
+				SupportedProtocolVersions: []string{version},
+			})
+			server.AddTool(&mcp.Tool{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				t.Error("capture called tool")
+				return nil, nil
+			})
+			a, b := mcp.NewInMemoryTransports()
+			ss, err := server.Connect(ctx, a, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ss.Close()
+			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+			cs, err := client.Connect(ctx, b, &mcp.ClientSessionOptions{ProtocolVersion: version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cs.Close()
+			s, err := Capture(ctx, cs, Context{Scope: "test", Principal: "local", Client: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Initialize.ProtocolVersion != version {
+				t.Errorf("protocol version = %q, want %q", s.Initialize.ProtocolVersion, version)
+			}
+			if len(s.Tools) != 1 || s.Tools[0].Name != "search" {
+				t.Fatalf("got %+v", s.Tools)
+			}
+			s.Initialize.ServerInfo.Name = "detached"
+			if cs.InitializeResult().ServerInfo.Name == "detached" {
+				t.Fatal("snapshot aliases session")
+			}
+		})
 	}
 }
 

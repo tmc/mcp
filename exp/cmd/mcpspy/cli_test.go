@@ -146,18 +146,18 @@ func TestSignalStartsUI(t *testing.T) {
 // supervises. A client commonly holds its end of the stdin pipe open after the
 // server has exited; mcpspy must still terminate rather than linger forever.
 func TestExitsWhenServerExits(t *testing.T) {
-	tmp, err := os.MkdirTemp("", "mcpspy-exit-*")
-	if err != nil {
-		t.Fatal(err)
+	// Build first so the deadline below measures mcpspy, not the compiler.
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "mcpspy")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = "."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build mcpspy: %v\n%s", err, out)
 	}
-	defer removeAllWritable(t, tmp)
 
-	cmd := exec.Command("go", "run", ".", "-f", filepath.Join(tmp, "out.mcp"), "--", "true")
+	cmd := exec.Command(bin, "-f", filepath.Join(tmp, "out.mcp"), "--", "true")
 	cmd.Dir = "."
-	cmd.Env = append(os.Environ(),
-		"HOME="+filepath.Join(tmp, "home"),
-		"GOCACHE="+filepath.Join(tmp, "gocache"),
-	)
+	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(tmp, "home"))
 	// An stdin that never reaches EOF, standing in for a live client.
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

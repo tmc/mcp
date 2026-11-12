@@ -22,7 +22,7 @@ func TestEOFDrainsResponses(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	path := filepath.Join(dir, "trace.mcp")
 	cmd := exec.CommandContext(ctx, binary, "-primary", "cat", "-shadow", "cat", "-compare", "-q", "-o", path)

@@ -22,8 +22,15 @@ type Event struct {
 	Method        string          `json:"method,omitempty"`
 	Record        int             `json:"record"`
 	RequestRecord int             `json:"requestRecord,omitempty"`
-	Duration      *time.Duration  `json:"duration,omitempty"`
-	Diagnostic    string          `json:"diagnostic,omitempty"`
+	// InputRequired reports that a response is an input_required result: the
+	// call is not finished, and the requester is expected to retry it.
+	InputRequired bool `json:"inputRequired,omitempty"`
+	// Continues is set on a request that retries a call after an
+	// input_required result, and on the response to it. It is the record
+	// number of the request that began the call.
+	Continues  int            `json:"continues,omitempty"`
+	Duration   *time.Duration `json:"duration,omitempty"`
+	Diagnostic string         `json:"diagnostic,omitempty"`
 }
 
 type callKey struct{ session, direction, id string }
@@ -31,6 +38,15 @@ type observedCall struct {
 	event     Event
 	time      time.Time
 	ambiguous bool
+}
+
+// An inputRequired is a call suspended by an input_required result, waiting
+// for the requester to retry it.
+type inputRequired struct {
+	request Event  // the request that the result answered
+	first   int    // record of the request that began the call
+	state   string // requestState of the result, if any
+	inputs  string // sorted keys of the result's inputRequests
 }
 
 // Conversation reads messages incrementally and pairs responses with requests.
@@ -42,6 +58,14 @@ type observedCall struct {
 // spelling, without conversion to floating point.
 // Only send/recv (and matching send-SUFFIX/recv-SUFFIX) directions are paired.
 //
+// Protocol versions from 2026-07-28 let a server answer tools/call,
+// prompts/get, or resources/read with an input_required result, after which
+// the client retries the request under a new ID with the requested input.
+// Conversation links the rounds of such a call through [Event.Continues]. A
+// retry is matched to the latest suspended call of the same method whose
+// requestState it echoes or, if the result had none, whose input requests it
+// answers.
+//
 // When a record carries HTTP headers (see [Record.Header]), a request whose
 // Mcp-Method or Mcp-Name header disagrees with its body gets a diagnostic.
 // Missing headers are not reported: only protocol versions from 2026-07-28
@@ -51,6 +75,7 @@ type Conversation struct {
 	session string
 	record  int
 	pending map[callKey]observedCall
+	waiting []inputRequired
 	tail    []Event
 	done    bool
 }
@@ -86,6 +111,12 @@ func (c *Conversation) Next() (Event, error) {
 			if p.ambiguous {
 				e.Diagnostic = "duplicate outstanding request ID; pairing is ambiguous"
 			}
+			c.tail = append(c.tail, e)
+		}
+		for _, w := range c.waiting {
+			e := w.request
+			e.Kind = "outstanding"
+			e.Diagnostic = "input required; no retry observed before end of input"
 			c.tail = append(c.tail, e)
 		}
 		sort.Slice(c.tail, func(i, j int) bool { return c.tail[i].Record < c.tail[j].Record })
@@ -153,6 +184,9 @@ func (c *Conversation) Next() (Event, error) {
 		e.Diagnostic = headerDiagnostic(r.Header(), e.Method, m["params"])
 		if hasID {
 			e.Kind = "request"
+			if diagnostic := c.continueCall(&e, m["params"]); diagnostic != "" {
+				e.Diagnostic = diagnostic
+			}
 			k := callKey{e.Session, r.Direction, identity}
 			if p, exists := c.pending[k]; exists {
 				p.ambiguous = true
@@ -211,6 +245,27 @@ func (c *Conversation) Next() (Event, error) {
 	delete(c.pending, k)
 	e.Method = p.event.Method
 	e.RequestRecord = p.event.Record
+	e.Continues = p.event.Continues
+	if hasResult {
+		var result struct {
+			ResultType    string                     `json:"resultType"`
+			InputRequests map[string]json.RawMessage `json:"inputRequests"`
+			RequestState  string                     `json:"requestState"`
+		}
+		if json.Unmarshal(m["result"], &result) == nil && result.ResultType == "input_required" {
+			e.InputRequired = true
+			first := p.event.Continues
+			if first == 0 {
+				first = p.event.Record
+			}
+			c.waiting = append(c.waiting, inputRequired{
+				request: p.event,
+				first:   first,
+				state:   result.RequestState,
+				inputs:  sortedKeys(result.InputRequests),
+			})
+		}
+	}
 	if !p.time.IsZero() && !r.Time.IsZero() {
 		d := r.Time.Sub(p.time)
 		if d < 0 {
@@ -220,6 +275,45 @@ func (c *Conversation) Next() (Event, error) {
 		}
 	}
 	return e, nil
+}
+
+// continueCall links the request e to the suspended call it retries, if its
+// params carry inputResponses or requestState. It returns a diagnostic if
+// they do but no suspended call matches.
+func (c *Conversation) continueCall(e *Event, raw json.RawMessage) string {
+	var params struct {
+		InputResponses map[string]json.RawMessage `json:"inputResponses"`
+		RequestState   string                     `json:"requestState"`
+	}
+	if json.Unmarshal(raw, &params) != nil || (params.InputResponses == nil && params.RequestState == "") {
+		return ""
+	}
+	inputs := sortedKeys(params.InputResponses)
+	for i := len(c.waiting) - 1; i >= 0; i-- {
+		w := c.waiting[i]
+		if w.request.Session != e.Session || w.request.Direction != e.Direction || w.request.Method != e.Method {
+			continue
+		}
+		// A requestState identifies the call by itself. Without one, the
+		// retry must answer exactly the inputs that were requested.
+		if w.state != params.RequestState || (w.state == "" && w.inputs != inputs) {
+			continue
+		}
+		c.waiting = append(c.waiting[:i], c.waiting[i+1:]...)
+		e.Continues = w.first
+		return ""
+	}
+	return "retry matches no input_required result"
+}
+
+func sortedKeys(m map[string]json.RawMessage) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	data, _ := json.Marshal(keys)
+	return string(data)
 }
 
 // headerDiagnostic reports a disagreement between the Mcp-Method and Mcp-Name
@@ -298,6 +392,12 @@ func (e Event) String() string {
 	}
 	if e.RequestRecord > 0 {
 		s += fmt.Sprintf(" request=%d", e.RequestRecord)
+	}
+	if e.Continues > 0 {
+		s += fmt.Sprintf(" continues=%d", e.Continues)
+	}
+	if e.InputRequired {
+		s += " input-required"
 	}
 	if e.Duration != nil {
 		s += " duration=" + e.Duration.String()

@@ -1,9 +1,9 @@
 module github.com/tmc/mcp
 
-go 1.25.0
+go 1.26.0
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261201105409-723d70e80d81
 	github.com/rogpeppe/go-internal v1.16.0
 	github.com/spf13/cobra v1.9.1
 	github.com/spf13/pflag v1.0.6

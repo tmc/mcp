@@ -1,9 +1,9 @@
 module github.com/tmc/mcp/examples
 
-go 1.25.0
+go 1.26.0
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261201105409-723d70e80d81
 	github.com/tmc/mcp v0.0.0-00010101000000-000000000000
 )
 

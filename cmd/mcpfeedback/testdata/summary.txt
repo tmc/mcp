@@ -1,0 +1,52 @@
+# File and stdin produce the same rows in dimension order.
+feedback empty -format ndjson $WORK/feedback.jsonl
+cmp stdout want.ndjson
+feedback feedback.jsonl -format ndjson
+cmp stdout want.ndjson
+
+# The default table gives both counts without disclosing the body.
+feedback feedback.jsonl
+stdout '"alpha"\s+"1"\s+"2025-11-25"\s+"bug"\s+"search"\s+4\s+3'
+! stdout 'private-token'
+
+# Client-supplied fields stay in a single cell and row.
+feedback controls.jsonl -format table
+stdout '"alpha\\nbravo"\s+"1"\s+"2025-11-25"\s+"bug"\s+"search\\tnext"\s+1\s+1'
+! stdout '^bravo'
+
+feedback empty -format ndjson
+cmp stdout empty
+feedback empty -h
+stderr '(?i)usage'
+! feedback empty -format xml
+! feedback empty $WORK/missing.jsonl
+! feedback empty a b
+
+# A malformed final line identifies its position. No partial summary is emitted.
+! feedback broken.jsonl -format ndjson
+stderr 'line 2'
+cmp stdout empty
+
+-- feedback.jsonl --
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"bug","source":"user","clientName":"bravo","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"  PRIVATE-token:  Lookup FAILED! ","type":"bug","source":"user","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed for 42","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed for 43","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"bug","source":"model","clientName":"alpha","clientVersion":"2","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-06-18","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"improvement","source":"user","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search"}
+{"timestamp":"2026-12-03T19:22:00Z","body":"private-token: lookup failed","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25"}
+-- want.ndjson --
+{"clientName":"alpha","clientVersion":"1","protocolVersion":"2025-06-18","type":"bug","tool":"search","reports":1,"unique":1}
+{"clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","type":"bug","tool":"","reports":1,"unique":1}
+{"clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","type":"bug","tool":"search","reports":4,"unique":3}
+{"clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25","type":"improvement","tool":"search","reports":1,"unique":1}
+{"clientName":"alpha","clientVersion":"2","protocolVersion":"2025-11-25","type":"bug","tool":"search","reports":1,"unique":1}
+{"clientName":"bravo","clientVersion":"1","protocolVersion":"2025-11-25","type":"bug","tool":"search","reports":1,"unique":1}
+-- broken.jsonl --
+{"timestamp":"2026-12-03T19:22:00Z","body":"pending","type":"bug","source":"model","clientName":"alpha","clientVersion":"1","protocolVersion":"2025-11-25"}
+{broken
+-- controls.jsonl --
+{"timestamp":"2026-12-03T19:22:00Z","body":"pending","type":"bug","source":"model","clientName":"alpha\nbravo","clientVersion":"1","protocolVersion":"2025-11-25","tool":"search\tnext"}
+-- empty --

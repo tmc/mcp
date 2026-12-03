@@ -7,6 +7,7 @@ This repository provides tools built on [`github.com/modelcontextprotocol/go-sdk
 - [`mcptrace`](./mcptrace) reads, writes, and records MCP traces, at byte boundaries or around any SDK transport.
 - [`mcpcatalog`](./mcpcatalog) captures tool catalogs and compares declared APIs.
 - [`mcpcorpus`](./mcpcorpus) extracts recorded tool arguments into Go fuzz seeds or JSON files.
+- [`mcpfeedback`](./mcpfeedback) registers a `send_feedback` tool and records reports in memory or a JSONL file.
 - [`mcpfixture`](./mcpfixture) converts an isolated recorded call into an editable regression fixture.
 - [`mcptest`](./mcptest) connects SDK peers for tests with automatic cleanup.
 - [`mcpanalysis/toolinputschema`](./mcpanalysis/toolinputschema) checks direct SDK tool registrations for missing input schemas.
@@ -23,11 +24,12 @@ stay outside the root toolkit module; build it with
 The following commands build on the toolkit packages:
 
 ```sh
-go install ./cmd/mcpinspect ./cmd/mcpapi ./cmd/mcpvet ./cmd/mcpfixture ./cmd/mcpcorpus
+go install ./cmd/mcpinspect ./cmd/mcpapi ./cmd/mcpvet ./cmd/mcpfixture ./cmd/mcpcorpus ./cmd/mcpfeedback
 mcpinspect session.mcp
 mcpapi snapshot -scope development -principal local -client default -- ./server > api.json
 mcpapi diff api.json candidate.json
 go vet -vettool="$(command -v mcpvet)" ./...
+mcpfeedback -format ndjson feedback.jsonl
 ```
 
 `mcpinspect` pairs observed requests and responses without asserting protocol

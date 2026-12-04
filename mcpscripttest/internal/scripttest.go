@@ -5,7 +5,6 @@ package internal
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -405,126 +404,46 @@ var stdoutVerifyCmd = script.Command(
 	},
 )
 
-// execCmd returns a standard command runner with aggressive timeouts
 func execCmd(name string) func(*script.State, ...string) (script.WaitFunc, error) {
-	return func(s *script.State, args ...string) (script.WaitFunc, error) {
-		path, err := exec.LookPath(name)
-		if err != nil {
-			return nil, err
-		}
-
-		// Apply aggressive timeout for tool execution
-		ctx := s.Context()
-		timeout := 10 * time.Second // Default aggressive timeout
-		if timeoutStr := os.Getenv("MCP_TOOL_TIMEOUT"); timeoutStr != "" {
-			if parsedTimeout, err := time.ParseDuration(timeoutStr); err == nil {
-				timeout = parsedTimeout
-			}
-		}
-
-		// Apply timeout only if it's not zero (zero means no timeout)
-		var cancel context.CancelFunc
-		if timeout > 0 {
-			ctx, cancel = context.WithTimeout(ctx, timeout)
-		} else {
-			// No timeout requested
-			cancel = func() {} // no-op cancel function
-		}
-
-		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Dir = s.Getwd()
-		cmd.Env = s.Environ()
-
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return nil, err
-		}
-
-		return func(s *script.State) (string, string, error) {
-			defer cancel()
-			outBytes, err := io.ReadAll(stdout)
-			if err != nil {
-				return "", "", err
-			}
-			errBytes, err := io.ReadAll(stderr)
-			if err != nil {
-				return "", "", err
-			}
-			err = cmd.Wait()
-			return string(outBytes), string(errBytes), err
-		}, nil
-	}
+	return execCmdWithTimeout(name, "MCP_TOOL_TIMEOUT")
 }
 
-// execCmdAsync returns an async command runner with aggressive timeouts
 func execCmdAsync(name string) func(*script.State, ...string) (script.WaitFunc, error) {
+	return execCmdWithTimeout(name, "MCP_ASYNC_TIMEOUT")
+}
+
+func execCmdWithTimeout(name, timeoutEnv string) func(*script.State, ...string) (script.WaitFunc, error) {
 	return func(s *script.State, args ...string) (script.WaitFunc, error) {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			return nil, err
 		}
 
-		// Apply aggressive timeout for async tool execution
-		ctx := s.Context()
-		timeout := 10 * time.Second // Default aggressive timeout
-		if timeoutStr := os.Getenv("MCP_ASYNC_TIMEOUT"); timeoutStr != "" {
-			if parsedTimeout, err := time.ParseDuration(timeoutStr); err == nil {
-				timeout = parsedTimeout
-			}
+		timeout := 10 * time.Second
+		if d, err := time.ParseDuration(os.Getenv(timeoutEnv)); err == nil {
+			timeout = d
 		}
-
-		// Apply timeout only if it's not zero (zero means no timeout)
-		var cancel context.CancelFunc
+		ctx := s.Context()
+		cancel := func() {}
 		if timeout > 0 {
 			ctx, cancel = context.WithTimeout(ctx, timeout)
-		} else {
-			// No timeout requested
-			cancel = func() {} // no-op cancel function
 		}
 
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = s.Getwd()
 		cmd.Env = s.Environ()
-
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-
+		var stdout, stderr strings.Builder
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
 		if err := cmd.Start(); err != nil {
 			cancel()
 			return nil, err
 		}
 
-		return func(s *script.State) (string, string, error) {
+		return func(*script.State) (string, string, error) {
 			defer cancel()
-			outBytes, err := io.ReadAll(stdout)
-			if err != nil {
-				return "", "", err
-			}
-			errBytes, err := io.ReadAll(stderr)
-			if err != nil {
-				return "", "", err
-			}
-			err = cmd.Wait()
-			return string(outBytes), string(errBytes), err
+			err := cmd.Wait()
+			return stdout.String(), stderr.String(), err
 		}, nil
 	}
 }

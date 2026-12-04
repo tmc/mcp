@@ -2,6 +2,8 @@
 package transport
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,7 +34,7 @@ func (t *TraceLogger) LogClientToServer(data []byte) error {
 	}
 
 	timestamp := formatTimestamp(time.Now(), t.TimeFormat)
-	_, err := fmt.Fprintf(t.File, "mcp-recv %s # %s\n", data, timestamp)
+	_, err := fmt.Fprintf(t.File, "mcp-recv %s # %s\n", bytes.TrimRight(data, "\r\n"), timestamp)
 	return err
 }
 
@@ -43,7 +45,7 @@ func (t *TraceLogger) LogServerToClient(data []byte) error {
 	}
 
 	timestamp := formatTimestamp(time.Now(), t.TimeFormat)
-	_, err := fmt.Fprintf(t.File, "mcp-send %s # %s\n", data, timestamp)
+	_, err := fmt.Fprintf(t.File, "mcp-send %s # %s\n", bytes.TrimRight(data, "\r\n"), timestamp)
 	return err
 }
 
@@ -70,7 +72,7 @@ type Listener struct {
 	PromptHandler *InteractivePromptHandler
 
 	listener    net.Listener
-	shutdownCh  chan struct{}
+	closed      bool
 	connections map[net.Conn]struct{}
 	mu          sync.Mutex
 }
@@ -87,7 +89,6 @@ func NewListener(addr string) (*Listener, error) {
 		Addr:        addr,
 		Network:     network,
 		connections: make(map[net.Conn]struct{}),
-		shutdownCh:  make(chan struct{}),
 	}
 
 	// Store socket path for cleanup if using Unix sockets
@@ -158,6 +159,11 @@ func (t *Listener) Accept() (net.Conn, error) {
 
 	// Track the connection
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		conn.Close()
+		return nil, net.ErrClosed
+	}
 	t.connections[conn] = struct{}{}
 	t.mu.Unlock()
 
@@ -165,42 +171,32 @@ func (t *Listener) Accept() (net.Conn, error) {
 	return conn, nil
 }
 
-// Close closes the listener and all active connections
-func (t *Listener) Close() error {
-	if t.shutdownCh == nil {
+// StopAccepting closes the listening socket. Existing connections can finish
+// reading their server's output.
+func (t *Listener) StopAccepting() error {
+	if t.listener == nil {
 		return nil
 	}
-
-	// Use mutex to protect shutdownCh
-	t.mu.Lock()
-	if t.shutdownCh != nil {
-		// Signal shutdown
-		close(t.shutdownCh)
-		t.shutdownCh = nil
+	err := t.listener.Close()
+	if errors.Is(err, net.ErrClosed) {
+		return nil
 	}
+	return err
+}
 
-	// Close all active connections
+// Close closes the listener and all active connections.
+func (t *Listener) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil
+	}
+	t.closed = true
 	for conn := range t.connections {
 		conn.Close()
 		delete(t.connections, conn)
 	}
-	t.mu.Unlock()
-
-	// Close the listener
-	if t.listener != nil {
-		err := t.listener.Close()
-
-		// Clean up Unix socket file if needed
-		if t.Network == "unix" && t.SocketPath != "" {
-			if err := os.Remove(t.SocketPath); err != nil && !os.IsNotExist(err) {
-				slog.Error("Failed to remove socket file", "path", t.SocketPath, "error", err)
-			}
-		}
-
-		return err
-	}
-
-	return nil
+	return t.StopAccepting()
 }
 
 // RemoveConnection removes a connection from tracking

@@ -100,8 +100,8 @@ mcpd -mode per-connection -log-file per-conn.mcp -- ./your-server
 - **Network Bridging**: Exposes stdio-based MCP servers over Unix domain sockets or TCP
 - **Trace Logging**: Records all interactions to an MCP trace file (.mcp format)
 - **Server Management**:
-  - `once` mode (default): One server instance handles all client connections
-  - `per-connection` mode: Starts a new server instance for each client connection
+  - `once` mode (default): Clients take turns using one server process. After a client closes its write side, mcpd drains replies to its outstanding calls before attaching the next client. A backend that leaves a call unanswered can delay the next connection.
+  - `per-connection` mode: Each client has its own server process. Closing the socket's write side sends EOF to the child. After the last reply, mcpd forwards any remaining output until stdout closes or the child is idle for three seconds.
 - **Auto-Discovery**: Outputs the listening endpoint for easy connection by clients
 - **Process Management**: Optional PID file management for both mcpd and server processes
 

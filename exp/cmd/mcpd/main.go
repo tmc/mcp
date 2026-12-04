@@ -271,18 +271,12 @@ func main() {
 		})
 	}
 
-	// Start the daemon
-	if err := d.Start(ctx); err != nil {
-		if err != context.Canceled {
-			log.Fatalf("Daemon error: %v", err)
-		}
-
-		log.Println("Daemon stopped due to context cancellation")
+	err = d.Start(ctx)
+	if stopErr := d.Stop(); stopErr != nil {
+		log.Printf("Error stopping daemon: %v", stopErr)
 	}
-
-	// Stop the daemon
-	if err := d.Stop(); err != nil {
-		log.Printf("Error stopping daemon: %v", err)
+	if err != nil && err != context.Canceled {
+		log.Fatalf("Daemon error: %v", err)
 	}
 }
 

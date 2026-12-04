@@ -3,13 +3,14 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/tmc/mcp/exp/cmd/mcpd/config"
 	"github.com/tmc/mcp/exp/cmd/mcpd/manager"
@@ -27,8 +28,6 @@ type Daemon struct {
 
 	traceFile             *os.File
 	wg                    sync.WaitGroup
-	nextConnID            int
-	mu                    sync.Mutex
 	promptHandlerCallback func(handler *transport.InteractivePromptHandler)
 }
 
@@ -160,17 +159,11 @@ func (d *Daemon) Start(ctx context.Context) error {
 		fmt.Println(discoveryAddr)
 	}
 
-	// Auto-terminate for testing if timeout is set
 	if d.Config.Timeout > 0 {
-		go func() {
-			slog.Info("Auto-termination enabled", "timeout", d.Config.Timeout)
-			time.Sleep(d.Config.Timeout)
-			slog.Info("Auto-terminating due to timeout")
-			d.Stop()
-		}()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.Config.Timeout)
+		defer cancel()
 	}
-
-	// Start accepting connections
 	return d.acceptConnections(ctx)
 }
 
@@ -198,130 +191,64 @@ func (d *Daemon) setupTracing() error {
 	return nil
 }
 
-// acceptConnections accepts and handles incoming connections
+// acceptConnections serves the shared stdio stream serially or starts a
+// dedicated child for each accepted connection.
 func (d *Daemon) acceptConnections(ctx context.Context) error {
-	// Create cancellable context
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	stop := context.AfterFunc(ctx, func() { d.Listener.Close() })
+	defer stop()
 
-	// Create a single server instance if in Single mode, but don't start it yet
+	var shared func(net.Conn)
 	if d.Config.Mode == config.ModeSingle {
-		slog.Info("Creating single server instance for all connections")
-
-		// Generate a connection ID
-		connID := "shared"
-
-		// Create the server entry but don't start it yet - it will start on first connection
-		cmd, err := d.ServerManager.StartServer(ctx, connID)
+		const id = "shared"
+		stdin, stdout, err := d.startServer(ctx, id)
 		if err != nil {
-			return fmt.Errorf("failed to create server: %w", err)
+			return fmt.Errorf("start shared server: %w", err)
 		}
-
-		// Set up monitor for when the process starts
+		shared = d.Listener.Forward(ctx, stdin, stdout)
 		go func() {
-			// The server might not be started yet, so wait until it is
-			for cmd.Process == nil {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(100 * time.Millisecond):
-					// Keep checking
-				}
+			if err := d.ServerManager.WaitServer(id); err != nil && ctx.Err() == nil {
+				slog.Error("Shared server exited", "error", err)
 			}
-
-			// Now we can wait for it to finish
-			err := cmd.Wait()
-			if err != nil {
-				slog.Error("Server process exited with error", "error", err)
-			} else {
-				slog.Info("Server process exited cleanly")
-			}
-
-			// Cancel the context to trigger shutdown if the context is still valid
-			if ctx.Err() == nil {
-				cancel()
-			}
+			// Wake Accept while allowing the active client to drain final stdout.
+			d.Listener.StopAccepting()
 		}()
 	}
 
-	// Accept connections in a loop
-	for {
-		// Check if context is canceled
-		select {
-		case <-ctx.Done():
-			slog.Info("Context canceled, shutting down daemon")
-			return nil
-		default:
-			// Continue accepting
-		}
-
-		// Accept a connection
+	for n := 1; ; n++ {
 		conn, err := d.Listener.Accept()
 		if err != nil {
-			// Check if listener was closed
-			if os.IsTimeout(err) || ctx.Err() != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return nil
 			}
-
-			slog.Error("Failed to accept connection", "error", err)
+			return fmt.Errorf("accept connection: %w", err)
+		}
+		if shared != nil {
+			shared(conn)
 			continue
 		}
 
-		// Generate a unique connection ID
-		d.mu.Lock()
-		d.nextConnID++
-		connID := fmt.Sprintf("conn-%d", d.nextConnID)
-		d.mu.Unlock()
-
-		// Start a server for this connection if in PerConnection mode
-		var cmd *exec.Cmd
-		if d.Config.Mode == config.ModePerConnection {
-			slog.Info("Starting new server instance for connection", "id", connID)
-
-			// Start server process
-			var err error
-			cmd, err = d.ServerManager.StartServer(ctx, connID)
-			if err != nil {
-				slog.Error("Failed to start server for connection", "error", err)
-				conn.Close()
-				continue
-			}
-		} else {
-			// In Single mode, use the shared server
-			cmd, err = d.ServerManager.StartServer(ctx, "shared")
-			if err != nil {
-				slog.Error("Failed to get shared server", "error", err)
-				conn.Close()
-				continue
-			}
-		}
-
-		// Create session with the server manager
-		stdin, stdout, err := d.ServerManager.CreateServerSession(connID)
+		id := fmt.Sprintf("conn-%d", n)
+		stdin, stdout, err := d.startServer(ctx, id)
 		if err != nil {
-			slog.Error("Failed to create server session", "error", err)
+			slog.Error("Start server for connection", "id", id, "error", err)
 			conn.Close()
+			d.Listener.RemoveConnection(conn)
 			continue
 		}
-
-		// Handle the connection in a goroutine
-		d.wg.Add(1)
-		slog.Info("Handling connection", "id", connID)
-		go func(connID string, mode config.ServerMode, cmd *exec.Cmd) {
-			defer d.wg.Done()
-
-			slog.Info("Connection handler started", "id", connID)
-			// Handle connection
+		d.wg.Go(func() {
+			defer d.ServerManager.StopServer(id)
 			d.Listener.HandleConnection(ctx, conn, stdin, stdout)
-
-			slog.Info("Connection handler", "stopping", "id", connID, slog.String("mode", fmt.Sprintf("%v", mode)))
-			// If per-connection mode, stop the server when the connection closes
-			if mode == config.ModePerConnection {
-				slog.Info("Connection closed, stopping server", "id", connID)
-				d.ServerManager.StopServer(connID)
-			}
-		}(connID, d.Config.Mode, cmd)
+		})
 	}
+}
+
+func (d *Daemon) startServer(ctx context.Context, id string) (io.WriteCloser, io.ReadCloser, error) {
+	if _, err := d.ServerManager.StartServer(ctx, id); err != nil {
+		return nil, nil, err
+	}
+	return d.ServerManager.CreateServerSession(id)
 }
 
 // Stop stops the daemon

@@ -34,8 +34,15 @@ var (
 	socketPath = flag.String("socket", "", "Unix domain socket path (default: auto-generated)")
 	tcpAddr    = flag.String("tcp", "", "TCP address to listen on (e.g., :8080)")
 
+	// Gateway options
+	gatewayFile    = flag.String("gateway", "", "Serve a Streamable HTTP gateway using this JSON configuration file")
+	tokenFile      = flag.String("token-file", "", "Read the gateway bearer token from this file")
+	tokenEnv       = flag.String("token-env", "", "Read the gateway bearer token from this environment variable (default: MCPD_TOKEN if set)")
+	noAuth         = flag.Bool("no-auth", false, "Allow unauthenticated gateway access on any listener")
+	healthInterval = flag.Duration("health-interval", 10*time.Second, "Interval between gateway backend health checks")
+
 	// Streaming options
-	httpAddr      = flag.String("http", "", "HTTP address to listen on for streaming endpoints (e.g., :8081)")
+	httpAddr      = flag.String("http", "", "HTTP listen address for streaming endpoints or the gateway (gateway default: 127.0.0.1:8080)")
 	enableSSE     = flag.Bool("enable-sse", false, "Enable Server-Sent Events endpoint (/sse)")
 	enableWS      = flag.Bool("enable-ws", false, "Enable WebSocket support (/ws) - experimental")
 	enableStream  = flag.Bool("enable-stream", false, "Enable HTTP streaming endpoint (/stream)")
@@ -64,7 +71,8 @@ var (
 func main() {
 	// Parse flags and separate server command
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: %s [flags] -- <server_command> [server_args...]\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s [flags] -- <server_command> [server_args...]\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "       %s -gateway file [flags]\n\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "Flags:\n")
 		flag.PrintDefaults()
 	}
@@ -97,7 +105,21 @@ func main() {
 	}
 
 	// Make sure we have a server command
-	if len(cmdArgs) == 0 {
+	if *gatewayFile != "" && len(cmdArgs) != 0 {
+		log.Fatal("gateway server commands belong in the configuration file")
+	}
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "token-file", "token-env", "no-auth":
+			if *gatewayFile == "" {
+				log.Fatalf("-%s requires -gateway", f.Name)
+			}
+			if f.Value.String() == "" {
+				log.Fatalf("-%s requires a value", f.Name)
+			}
+		}
+	})
+	if *gatewayFile == "" && len(cmdArgs) == 0 {
 		fmt.Fprintf(os.Stderr, "Error: server command is required\n\n")
 		flag.Usage()
 		os.Exit(1)
@@ -110,6 +132,13 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
 	defer cancel()
+
+	if *gatewayFile != "" {
+		if err := runGateway(ctx); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	// Create a shared struct for storing prompt handler reference
 	// This is needed because the prompt handler is created later in daemon initialization

@@ -6,10 +6,14 @@ for client connections and logs all interactions to an MCP trace file.
 Usage:
 
 	mcpd [flags] -- <server_command> [server_args...]
+	mcpd -gateway file [flags]
 
 The "--" is mandatory to separate mcpd's flags from the <server_command>.
 
-Mcpd starts the <server_command>, making it accessible via a network endpoint
+With -gateway, mcpd serves the configured stdio and Streamable HTTP servers
+on /mcp and /mcp/<server>. GET /healthz reports backend health.
+
+In single-server mode, mcpd starts the <server_command>, making it accessible via a network endpoint
 (Unix socket by default, or TCP). It pipes client requests to the server's
 stdin and server responses from its stdout back to the client. All this traffic
 is recorded in an MCP trace file (.mcp format).

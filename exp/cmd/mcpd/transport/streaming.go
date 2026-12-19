@@ -100,11 +100,6 @@ func (t *StreamingTransport) SetStreamTimeout(timeout time.Duration) {
 	t.streamTimeout = timeout
 }
 
-// SetClientHandler sets a handler function for a specific connection type
-func (t *StreamingTransport) SetClientHandler(connType ConnectionType, handler func(context.Context, string) error) {
-	t.clientHandlers[connType] = handler
-}
-
 // Start starts the streaming transport
 func (t *StreamingTransport) Start(ctx context.Context) error {
 	// Start the regular listener
@@ -429,88 +424,4 @@ func (t *StreamingTransport) handleWebSocket(w http.ResponseWriter, r *http.Requ
 	// Placeholder for WebSocket implementation
 	// Will be implemented in phase 3
 	http.Error(w, "WebSocket support coming soon", http.StatusNotImplemented)
-}
-
-// SendMessageToClient sends a message to a specific client
-func (t *StreamingTransport) SendMessageToClient(clientID string, message []byte) error {
-	t.clientsMu.RLock()
-	defer t.clientsMu.RUnlock()
-
-	// Try to find the client in different maps
-	if client, ok := t.sseClients[clientID]; ok {
-		select {
-		case client.MessageChan <- message:
-			return nil
-		default:
-			return fmt.Errorf("message channel full for SSE client %s", clientID)
-		}
-	}
-
-	if client, ok := t.streamClients[clientID]; ok {
-		select {
-		case client.MessageChan <- message:
-			return nil
-		default:
-			return fmt.Errorf("message channel full for streaming client %s", clientID)
-		}
-	}
-
-	if client, ok := t.wsClients[clientID]; ok {
-		select {
-		case client.MessageChan <- message:
-			return nil
-		default:
-			return fmt.Errorf("message channel full for WebSocket client %s", clientID)
-		}
-	}
-
-	return fmt.Errorf("client not found: %s", clientID)
-}
-
-// BroadcastMessage sends a message to all connected clients
-func (t *StreamingTransport) BroadcastMessage(message []byte) {
-	t.clientsMu.RLock()
-	defer t.clientsMu.RUnlock()
-
-	// Send to all SSE clients
-	for _, client := range t.sseClients {
-		select {
-		case client.MessageChan <- message:
-			// Message sent
-		default:
-			// Channel full, skip this client
-		}
-	}
-
-	// Send to all HTTP streaming clients
-	for _, client := range t.streamClients {
-		select {
-		case client.MessageChan <- message:
-			// Message sent
-		default:
-			// Channel full, skip this client
-		}
-	}
-
-	// Send to all WebSocket clients
-	for _, client := range t.wsClients {
-		select {
-		case client.MessageChan <- message:
-			// Message sent
-		default:
-			// Channel full, skip this client
-		}
-	}
-}
-
-// GetClientCount returns the number of connected clients
-func (t *StreamingTransport) GetClientCount() map[string]int {
-	t.clientsMu.RLock()
-	defer t.clientsMu.RUnlock()
-
-	return map[string]int{
-		"sse":    len(t.sseClients),
-		"stream": len(t.streamClients),
-		"ws":     len(t.wsClients),
-	}
 }

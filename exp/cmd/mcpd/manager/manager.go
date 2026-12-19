@@ -71,12 +71,6 @@ func (m *ServerManager) WithLogFile(path string) *ServerManager {
 	return m
 }
 
-// WithTraceFile sets the trace file
-func (m *ServerManager) WithTraceFile(file *os.File) *ServerManager {
-	m.TraceFile = file
-	return m
-}
-
 // StartServer starts a server process and sets up its standard streams.
 // The manager waits for the command. Use WaitServer to retrieve its exit status.
 func (m *ServerManager) StartServer(ctx context.Context, id string) (*exec.Cmd, error) {

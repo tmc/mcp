@@ -191,11 +191,11 @@ func (h *stdioRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet, http.MethodDelete:
 		if modern {
 			w.Header().Set("Allow", "POST")
-			http.Error(w, "method not allowed", 405)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if s == nil {
-			http.Error(w, "session required", 400)
+			http.Error(w, "session required", http.StatusBadRequest)
 			return
 		}
 		if r.Method == http.MethodDelete {
@@ -204,27 +204,27 @@ func (h *stdioRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !stdioAccepts(r.Header, "text/event-stream") {
-			http.Error(w, "event stream required", 406)
+			http.Error(w, "event stream required", http.StatusNotAcceptable)
 			return
 		}
 		s.serveStream(w, r, nil)
 	case http.MethodPost:
 		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if media != "application/json" {
-			http.Error(w, "JSON content type required", 415)
+			http.Error(w, "JSON content type required", http.StatusUnsupportedMediaType)
 			return
 		}
 		if !stdioAccepts(r.Header, "application/json") || !stdioAccepts(r.Header, "text/event-stream") {
-			http.Error(w, "JSON and event stream required", 406)
+			http.Error(w, "JSON and event stream required", http.StatusNotAcceptable)
 			return
 		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				http.Error(w, "request too large", 413)
+				http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 			} else {
-				http.Error(w, "read request failed", 400)
+				http.Error(w, "read request failed", http.StatusBadRequest)
 			}
 			return
 		}
@@ -240,7 +240,7 @@ func (h *stdioRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if s == nil {
 			if !modern && !post.initial {
-				http.Error(w, "session required", 400)
+				http.Error(w, "session required", http.StatusBadRequest)
 				return
 			}
 			if !modern {
@@ -248,7 +248,7 @@ func (h *stdioRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			s, openErr := h.open(id)
 			if openErr != nil {
-				http.Error(w, "stdio backend unavailable", 502)
+				http.Error(w, "stdio backend unavailable", http.StatusBadGateway)
 				return
 			}
 			if modern {
@@ -260,13 +260,13 @@ func (h *stdioRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if post.initial {
-			http.Error(w, "session already initialized", 400)
+			http.Error(w, "session already initialized", http.StatusBadRequest)
 			return
 		}
 		s.post(w, r, post)
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")
-		http.Error(w, "method not allowed", 405)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
@@ -364,7 +364,7 @@ func (s *stdioSession) post(w http.ResponseWriter, r *http.Request, p *stdioPost
 	for _, msg := range p.oneWay {
 		if err := s.conn.Write(r.Context(), msg); err != nil {
 			s.cancel()
-			http.Error(w, "stdio write failed", 502)
+			http.Error(w, "stdio write failed", http.StatusBadGateway)
 			return
 		}
 	}
@@ -456,7 +456,7 @@ func (s *stdioSession) serveStream(w http.ResponseWriter, r *http.Request, p *st
 		case <-ctx.Done():
 			return
 		case <-s.ctx.Done():
-			http.Error(w, "session ended", 404)
+			http.Error(w, "session ended", http.StatusNotFound)
 			return
 		}
 		defer func() { s.turn <- struct{}{} }()
@@ -466,7 +466,7 @@ func (s *stdioSession) serveStream(w http.ResponseWriter, r *http.Request, p *st
 	s.mu.Lock()
 	if p == nil && s.listener != nil {
 		s.mu.Unlock()
-		http.Error(w, "event stream already open", 409)
+		http.Error(w, "event stream already open", http.StatusConflict)
 		return
 	}
 	if s.timer != nil {
@@ -527,7 +527,7 @@ func (s *stdioSession) serveStream(w http.ResponseWriter, r *http.Request, p *st
 			return
 		case <-s.ctx.Done():
 			if !streaming {
-				http.Error(w, "stdio session ended", 502)
+				http.Error(w, "stdio session ended", http.StatusBadGateway)
 			}
 			return
 		case msg := <-out.messages:
